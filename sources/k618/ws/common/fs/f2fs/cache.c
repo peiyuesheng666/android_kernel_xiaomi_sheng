@@ -30,6 +30,10 @@ void f2fs_cache_wait_writeback_cond(struct f2fs_cached_block *entry,
 	if (!f2fs_cache_test_writeback(entry))
 		return;
 
+	/* Encrypted GC data lives in META_CACHE but is queued as DATA. */
+	if (IS_META_CACHE(entry->cache) && type != DATA)
+		f2fs_submit_merged_write_cache(entry->cache->sbi, entry, 0, DATA);
+
 	/* submit cached bio */
 	f2fs_submit_merged_write_cache(entry->cache->sbi, entry, 0, type);
 
