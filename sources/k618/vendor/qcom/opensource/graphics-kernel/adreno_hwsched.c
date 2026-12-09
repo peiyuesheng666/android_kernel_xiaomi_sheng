@@ -2198,7 +2198,8 @@ static int adreno_hwsched_snapshot_and_soft_reset(struct adreno_device *adreno_d
 	const struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
 	struct adreno_hwsched *hwsched = &adreno_dev->hwsched;
 	struct hfi_context_bad_cmd *cmd = hwsched->ctxt_bad;
-	int ret = 0;
+	/* Fall back to hard reset when gpudev->soft_reset is unimplemented (e.g. Gen7). */
+	int ret = -EOPNOTSUPP;
 	bool ctx_guilty = false;
 
 	if (hwsched->recurring_cmdobj)
