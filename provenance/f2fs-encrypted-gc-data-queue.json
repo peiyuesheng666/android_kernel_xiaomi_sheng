@@ -1,0 +1,10 @@
+{
+  "purpose": "Device-specific F2FS fix: submit encrypted GC data from META_CACHE via DATA before waiting for META writeback.",
+  "commit": "d958b06e60000d0813567896bca72af08f963317",
+  "files": {
+    "k618/ws/common/fs/f2fs/cache.c": {
+      "before": "c5949e1f0be8b5fc4e7582348fc0ab5f5cddd579975137358ab7b4810f4f2e87",
+      "after": "de41978ad3a52858df9c42f87e0b65fcb2a869cc87919e9a97d7628152314d2d"
+    }
+  }
+}

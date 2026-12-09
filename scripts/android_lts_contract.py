@@ -73,6 +73,14 @@ def validated_files():
         if name in expected:
             assert expected[name]['after']==item['before'], name
         expected[name]=item
+    f2fs_receipt_path=project/'provenance/f2fs-encrypted-gc-data-queue.json'
+    assert hashlib.sha256(f2fs_receipt_path.read_bytes()).hexdigest()=='9ff4e0a6925a4e85a491418e9ef6656dda90c98e7f510f7a17a9393d5ca90803'
+    f2fs_receipt=json.loads(f2fs_receipt_path.read_text())
+    assert f2fs_receipt['commit']=='d958b06e60000d0813567896bca72af08f963317'
+    f2fs_file='k618/ws/common/fs/f2fs/cache.c'
+    assert set(f2fs_receipt['files'])=={f2fs_file}
+    assert expected[f2fs_file]['after']==f2fs_receipt['files'][f2fs_file]['before']
+    expected[f2fs_file]=f2fs_receipt['files'][f2fs_file]
     for name,item in expected.items():
         path=root/name
         got=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
