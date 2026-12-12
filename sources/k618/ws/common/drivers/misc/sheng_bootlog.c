@@ -39,8 +39,10 @@
 #define LOG_OFFSET (288ULL * 1024 * 1024)
 #define SLOT_BYTES (5U * 1024 * 1024)
 #define LEGACY_SLOT_BYTES (1024U * 1024)
-#define LIFE_MS 120000
-#define STEADY_INTERVAL_MS 10000
+/* Keep the on-disk slot stride independent of the per-boot I/O budget. */
+#define BOOT_BUDGET (5U * 1024 * 1024)
+#define BOOT_WINDOW_NS (500ULL * NSEC_PER_SEC)
+#define PERIODIC_LIMIT (512U * 1024)
 #define EARLY_TRACE_BYTES (128U * 1024)
 
 struct bootlog_header {
@@ -80,13 +82,18 @@ static char early_trace[EARLY_TRACE_BYTES];
 static size_t early_trace_bytes;
 static u64 early_next_seq;
 static u64 run_id, sequence;
-static unsigned long began;
+/* All snapshot callers hold snapshot_lock. */
+static size_t remaining = BOOT_BUDGET;
 static void save_fault_snapshot(struct work_struct *work);
 static DECLARE_WORK(fault_work, save_fault_snapshot);
 static DEFINE_MUTEX(snapshot_lock);
 static atomic_t fault_pause_used = ATOMIC_INIT(0);
 static bool boot_complete;
-static void capture_snapshot(void);
+static bool recording_closed(void)
+{
+    return READ_ONCE(boot_complete) ||
+           ktime_get_boot_fast_ns() >= BOOT_WINDOW_NS;
+}
 
 /* One-way latch: userspace cannot restart recording after Android boots. */
 static int finish_boot(const char *value, const struct kernel_param *param)
@@ -98,10 +105,9 @@ static int finish_boot(const char *value, const struct kernel_param *param)
         return error;
     if (!done)
         return -EINVAL;
-    mutex_lock(&snapshot_lock);
-    if (!boot_complete && enabled && snapshot)
-        capture_snapshot();
     WRITE_ONCE(boot_complete, true);
+    /* Drain any already submitted snapshot before acknowledging completion. */
+    mutex_lock(&snapshot_lock);
     mutex_unlock(&snapshot_lock);
     return 0;
 }
@@ -160,7 +166,7 @@ void sheng_bootlog_fault_pause(void)
 {
     unsigned int cpu;
 
-    if (READ_ONCE(boot_complete) || !READ_ONCE(destination) ||
+    if (recording_closed() || !READ_ONCE(destination) ||
         atomic_cmpxchg(&fault_pause_used, 0, 1))
         return;
     cpu = cpumask_any_but(cpu_online_mask, raw_smp_processor_id());
@@ -243,17 +249,20 @@ static void capture_early_trace(void)
     early_next_seq = iter.cur_seq;
 }
 
-static void capture_snapshot(void)
+static void capture_snapshot(bool emergency)
 {
     struct kmsg_dump_iter iter;
     struct bootlog_header *header;
     struct bootlog_end *end;
     loff_t position;
-    size_t text_bytes = 0, total;
+    size_t text_bytes = 0, total, limit = emergency ? SLOT_BYTES : PERIODIC_LIMIT;
     ssize_t written;
     int error;
 
-    if (READ_ONCE(boot_complete))
+    if (recording_closed())
+        return;
+    lockdep_assert_held(&snapshot_lock);
+    if (!emergency && remaining < PERIODIC_LIMIT)
         return;
     capture_early_trace();
     if (!destination)
@@ -264,10 +273,10 @@ static void capture_snapshot(void)
         pr_notice("sheng_bootlog: identity revision=%s run=%016llx\n", revision, run_id);
         next_identity = jiffies + msecs_to_jiffies(1000);
     }
-    memset(snapshot, 0, SLOT_BYTES);
+    memset(snapshot, 0, limit);
     kmsg_dump_rewind(&iter);
     kmsg_dump_get_buffer(&iter, true, snapshot + sizeof(*header),
-                        SLOT_BYTES - sizeof(*header) - sizeof(*end) - 4095 - 512 - early_trace_bytes,
+                        limit - sizeof(*header) - sizeof(*end) - 4095 - 512 - early_trace_bytes,
                         &text_bytes);
     text_bytes += scnprintf(snapshot + sizeof(*header) + text_bytes, 128,
                            "\nsheng_bootlog: preserved early driver trace begin\n");
@@ -294,6 +303,14 @@ static void capture_snapshot(void)
     memcpy(end->magic, "SH618END", 8);
     end->sequence = header->sequence;
     position = LOG_OFFSET + (sequence & 1) * SLOT_BYTES;
+    /* Charge the aligned request even on short writes or flush failures. */
+    if (WARN_ON_ONCE(total > limit))
+        return;
+    /* Recheck after collecting printk and computing the CRC. */
+    if (recording_closed())
+        return;
+    if (!emergency)
+        remaining -= total;
     written = __kernel_write(destination, snapshot, total, &position);
     error = written == total ? vfs_fsync(destination, 1) : -EIO;
     if (error)
@@ -313,7 +330,7 @@ static void save_fault_snapshot(struct work_struct *work)
         msleep(10);
     }
     if (snapshot && destination)
-        capture_snapshot();
+        capture_snapshot(true);
     mutex_unlock(&snapshot_lock);
     if (test_timeout) {
         unsigned int cpu = get_cpu();
@@ -348,7 +365,7 @@ static void save_test_stacks(struct work_struct *work)
     /* The independent reset thread does not wait for this I/O or task dump. */
     mutex_lock(&snapshot_lock);
     if (snapshot)
-        capture_snapshot();
+        capture_snapshot(true);
     mutex_unlock(&snapshot_lock);
 }
 static DECLARE_WORK(test_stacks_work, save_test_stacks);
@@ -396,13 +413,13 @@ static enum hrtimer_restart test_restart_fallback(struct hrtimer *timer)
 
 void sheng_bootlog_before_restart(const char *cmd)
 {
-    if (!enabled || !snapshot || READ_ONCE(boot_complete))
+    if (!enabled || !snapshot || recording_closed())
         return;
     pr_emerg("sheng_bootlog: RESTART_REQUEST pid=%d comm=%s original_cmd=%s\n",
              task_pid_nr(current), current->comm, cmd ? cmd : "(null)");
     dump_stack();
     if (mutex_trylock(&snapshot_lock)) {
-        capture_snapshot();
+        capture_snapshot(true);
         mutex_unlock(&snapshot_lock);
     } else {
         pr_emerg("sheng_bootlog: final snapshot busy; recorder may be in I/O\n");
@@ -411,17 +428,23 @@ void sheng_bootlog_before_restart(const char *cmd)
 
 static int snapshot_thread(void *unused)
 {
-    while (!kthread_should_stop() && !READ_ONCE(boot_complete)) {
-        bool fast;
-        unsigned int interval;
+    unsigned int delay_ms = 1000;
+
+    while (!kthread_should_stop() && !recording_closed()) {
+        bool ready;
 
         mutex_lock(&snapshot_lock);
-        capture_snapshot();
-        fast = time_before(jiffies, began + msecs_to_jiffies(
-                test_timeout ? (test_timeout + 20) * 1000 : LIFE_MS));
-        interval = fast ? (destination ? 250 : 100) : STEADY_INTERVAL_MS;
+        if (remaining < PERIODIC_LIMIT) {
+            mutex_unlock(&snapshot_lock);
+            break;
+        }
+        capture_snapshot(false);
+        ready = !!destination;
         mutex_unlock(&snapshot_lock);
-        msleep(interval);
+        /* Retry discovery promptly, then spread checkpoints across boot. */
+        msleep(ready ? delay_ms : 100);
+        if (ready)
+            delay_ms = min(delay_ms * 2, 120000U);
     }
     return 0;
 }
@@ -483,7 +506,6 @@ static int __init sheng_bootlog_init(void)
     if (!snapshot)
         return -ENOMEM;
     run_id = get_random_u64();
-    began = jiffies;
     pr_notice("sheng_bootlog: built-in capture armed, run %016llx; waiting for rawdump\n", run_id);
     {
         struct task_struct *writer = kthread_run(snapshot_thread, NULL, "sheng-log");
