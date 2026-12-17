@@ -81,6 +81,11 @@ def validated_files():
     assert set(f2fs_receipt['files'])=={f2fs_file}
     assert expected[f2fs_file]['after']==f2fs_receipt['files'][f2fs_file]['before']
     expected[f2fs_file]=f2fs_receipt['files'][f2fs_file]
+    budget=project/'provenance/sheng-bootlog-budget.json'
+    assert hashlib.sha256(budget.read_bytes()).hexdigest()=='9b000450f09db1086f059ab03c6627d596105b48c92d53d9a574038c73075d64'
+    change=json.loads(budget.read_text())['files']['k618/ws/common/drivers/misc/sheng_bootlog.c']
+    assert expected['k618/ws/common/drivers/misc/sheng_bootlog.c']['after']==change['before']
+    expected['k618/ws/common/drivers/misc/sheng_bootlog.c']=change
     for name,item in expected.items():
         path=root/name
         got=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
