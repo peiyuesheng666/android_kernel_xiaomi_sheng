@@ -1,14 +1,15 @@
 --- a/k618/sheng-ports/touch/p81/nt36532/nt36xxx.c
 +++ b/k618/sheng-ports/touch/p81/nt36532/nt36xxx.c
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,8 @@
  #include <linux/module.h>
  #include <linux/interrupt.h>
  #include <linux/irq.h>
 +#include <linux/spinlock.h>
++#include <linux/pm_qos.h>
  #include <linux/gpio.h>
  #include <linux/proc_fs.h>
  #include <linux/input/mt.h>
-@@ -913,12 +914,12 @@
+@@ -913,12 +915,12 @@
  
  //thp start 6.8
  #define MAX_DATA_BUF 256
@@ -24,7 +25,7 @@
  		if (*p >= '0' && *p <= '9') {
  			result = result * 10 + (*p - '0');
  		} else {
-@@ -930,7 +931,7 @@
+@@ -930,7 +932,7 @@
      return result;
  }
  
@@ -33,7 +34,7 @@
  {
  	const char* p = buf;
  	bool new_data = false;
-@@ -939,8 +940,10 @@
+@@ -939,8 +941,10 @@
  	int temp = 0;
  
  	memset(input, 0x00, MAX_DATA_BUF);
@@ -45,7 +46,7 @@
  			temp = input[i] * 10 + (*p - '0');
  			if (temp > 255)
  				temp = 255;
-@@ -962,6 +965,7 @@
+@@ -962,6 +966,7 @@
  	for (i = 0; i < para_cnt; i++)
  		NVT_LOG("zhangyanan input[i:%d]:%d \n", i, input[i]);
  
@@ -53,7 +54,7 @@
  }
  
  extern int32_t nvt_set_extend_custom_cmd(uint8_t sub_cmd, int16_t value);
-@@ -991,12 +995,16 @@
+@@ -991,12 +996,16 @@
  		} else {
  			ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
  		}
@@ -72,7 +73,7 @@
  		NVT_LOG("cmd: 0x%x input:%d\n", addr & 0xFF, input);
  		nvt_set_extend_custom_cmd(addr & 0xFF, input);
  	}
-@@ -1062,7 +1070,9 @@
+@@ -1062,7 +1071,9 @@
  	int ret = 0;
  
  	addr = ts->mmap->EVENT_BUF_ADDR;
@@ -83,7 +84,7 @@
      for (i = 0; i < value_len; i++) {
          NVT_LOG("value[i:%d]:%d", i, value[i]);
      }
-@@ -1224,7 +1234,9 @@
+@@ -1224,7 +1235,9 @@
  	int value_len = common_data->data_len;
  
  	addr = ts->mmap->EVENT_BUF_ADDR;
@@ -94,7 +95,7 @@
      if (mode < 3000) {
          NVT_ERR("mode is error!!\n");
          return -1;
-@@ -2630,6 +2642,41 @@
+@@ -2630,6 +2643,41 @@
  static unsigned int sheng_pen_contact_hold_ms = 32;
  module_param(sheng_pen_contact_hold_ms, uint, 0600);
  MODULE_PARM_DESC(sheng_pen_contact_hold_ms, "N81A P81c contact-gap hold, 0 disables, maximum 32 ms");
@@ -136,7 +137,15 @@
  uint16_t nvt_xm_htc_cal_checksum(uint16_t u16_message[], int data_len)
  {
  	int i;
-@@ -3122,6 +3169,7 @@
+@@ -3106,6 +3154,7 @@
+ *******************************************************/
+ static irqreturn_t nvt_ts_work_func(int irq, void *data)
+ {
++	struct pm_qos_request frame_qos = {};
+ 	int32_t ret = -1;
+ 	// uint8_t point_data[POINT_DATA_LEN + PEN_DATA_LEN + 1 + DUMMY_BYTES] = {0};
+ 	uint8_t *point_data;
+@@ -3122,6 +3171,7 @@
  	struct tp_frame *tp_frame = (struct tp_frame *)get_raw_data_base(0);
  	struct timespec64 time;
  	uint8_t *frame_data_packet;
@@ -144,7 +153,20 @@
  #endif 
  
  	static struct task_struct *touch_task = NULL;
-@@ -3236,11 +3284,12 @@
+@@ -3204,7 +3254,12 @@
+ 		goto XFER_ERROR;
+ 	}
+ 	#endif
++	/* Keep CPU idle exit latency low only during the awake THP transfer.
++	 * Release before watchdog recovery, including on SPI errors.
++	 */
++	cpu_latency_qos_add_request(&frame_qos, 0);
+ 	ret = CTP_SPI_READ(ts->client, ts->data_buf, 256 + ts->frame_len + 1);
++	cpu_latency_qos_remove_request(&frame_qos);
+ 	if (ret < 0) {
+ 		printk("nvt-ts:     CTP_SPI_READ failed!(%d)\n", ret);
+ 		goto XFER_ERROR;
+@@ -3236,11 +3291,12 @@
  	memcpy(ts->eventbuf_debug, ts->data_buf + 1, EVENTBUF_DEBUG_LEN);
  	frame_data_packet = ts->data_buf + 1 + 256;
  	// check packet  crc  crc_len  crc_r  crc_r_len
@@ -162,7 +184,7 @@
  	if ((crc_len != XM_HTC_DEFAULT_FINGER_PACKET_LEN && crc_len != XM_HTC_DEFAULT_STYLUS_PACKET_LEN) || (crc_r != ((uint16_t)(~crc))) || (crc_r_len != ~crc_len)) {
  		printk("nvt-ts:  packet  wrong(crc=0x%04X, crc_len=0x%08X, crc_r=0x%04X, crc_r_len=0x%08X)!\n",
  				crc, crc_len, crc_r, crc_r_len);
-@@ -3255,6 +3304,13 @@
+@@ -3255,6 +3311,13 @@
  			ktime_get_ns(), READ_ONCE(sheng_pen_contact_hold_ms));
  	else
  		memset(&sheng_pen_contact_state, 0, sizeof(sheng_pen_contact_state));
@@ -176,7 +198,7 @@
  	tp_frame->time_ns = timespec64_to_ns(&time);
  	tp_frame->fod_pressed = 0;
  	tp_frame->fod_trackingId = 0;
-@@ -3267,6 +3323,10 @@
+@@ -3267,6 +3330,10 @@
  
  	//thp end 6.8
  XFER_ERROR:
@@ -187,7 +209,7 @@
  
  	mutex_unlock(&ts->lock);
  
-@@ -3776,20 +3836,46 @@
+@@ -3776,20 +3843,46 @@
   *  1                |0                |0                |1                |0
   *  1                |0                |0                |0                |1
   */
@@ -237,7 +259,7 @@
  	}
  
  #ifdef CONFIG_FACTORY_BUILD
-@@ -3799,24 +3885,30 @@
+@@ -3799,24 +3892,30 @@
  #endif // CONFIG_FACTORY_BUILD
  	enable_stylus_in_gamemode = ts->game_in_whitelist ? 1 : ts->gamemode_enable ? 0 : 1;
  	enable = (ts->pen_bluetooth_connect) && (!(ts->pen_charge_connect) && enable_stylus_in_gamemode);
@@ -259,10 +281,11 @@
  	if (ret < 0) {
  		NVT_ERR("nvt_xm_htc_set_stylus_enable fail! ret=%d\n", ret);
 -		goto nvt_set_pen_enable_out;
+-	}
 +		enable_cmd_valid = false;
 +		pen_switch_last_time = -1;
 +		goto nvt_pen_status_unlock;
- 	}
++	}
 +	enable_cmd_valid = true;
  
  #ifdef TOUCH_STYLUS_SUPPORT
@@ -276,7 +299,7 @@
  	}
  	update_stylus_connect_status_value(!!enable);
  #endif
-@@ -3827,16 +3919,27 @@
+@@ -3827,16 +3926,27 @@
  
  	enable_last_time = enable;
  
@@ -292,10 +315,12 @@
  #else
 -	if (enable)
 -		ret = nvt_set_pen_switch(ts->pen_switch);
-+	if (enable && (send_enable || pen_switch_last_time != pen_switch))
- #endif
+-#endif
 -	if (ret < 0) {
 -		NVT_ERR("nvt_set_pen_switch fail! ret=%d\n", ret);
+-	}
++	if (enable && (send_enable || pen_switch_last_time != pen_switch))
++#endif
 +	{
 +		ret = nvt_set_pen_switch(pen_switch);
 +		if (ret < 0) {
@@ -305,12 +330,12 @@
 +		} else {
 +			pen_switch_last_time = pen_switch;
 +		}
- 	}
++	}
 +nvt_pen_status_unlock:
  	mutex_unlock(&ts->pen_switch_lock);
  	NVT_LOG("--\n");
  
-@@ -3856,6 +3959,9 @@
+@@ -3856,6 +3966,9 @@
  }
  
  static void release_pen_event(void) {
@@ -320,7 +345,7 @@
  	if (ts && ts->pen_input_dev_m80p && ts->pen_input_dev_p81c) {
  		report_release_pen_event(ts->pen_input_dev_m80p);
  		report_release_pen_event(ts->pen_input_dev_p81c);
-@@ -3941,6 +4047,23 @@
+@@ -3941,6 +4054,23 @@
  	}
  }
  
@@ -344,7 +369,7 @@
  static void nvt_set_cur_value(int mode, int *value)
  {
  	int nvt_mode = mode;
-@@ -3973,55 +4096,62 @@
+@@ -3973,55 +4103,62 @@
  	}
  
  	if (nvt_mode == DATA_MODE_20 && ts) {
@@ -405,9 +430,8 @@
 -				ts->pen_count -- ;
 -				NVT_LOG("disconnect p81c");
 -			}
-+			connected_models &= ~model_bit;
- 		}
- 
+-		}
+-
 -		if (ts->pen_shield_flag){
 -			/* sheild pen connection */
 -			ts->pen_bluetooth_connect = 0;
@@ -420,6 +444,9 @@
 -				ts->pen_bluetooth_connect = 0;
 -			}
 -		}
++			connected_models &= ~model_bit;
++		}
++
 +		/* If the selected model disconnected, use the remaining model.
 +		 * A disconnect for an inactive model must not end the active stroke.
 +		 */
@@ -439,7 +466,7 @@
  		NVT_LOG("nvt_value is 0x%02X, pen status is %s, pen id is %d, pen_bluetooth_connect is %d, pen_count is %d",
  					nvt_value, (nvt_value >> 4) ? "connect":"disconnect", nvt_value & 0x0F, ts->pen_bluetooth_connect, ts->pen_count);
  		nvt_set_gesture_mode((ts->pen_bluetooth_connect && driver_get_touch_mode(TOUCH_ID, DATA_MODE_24)) ?
-@@ -4031,7 +4161,14 @@
+@@ -4031,7 +4168,14 @@
  			update_pen_status(false);
  			mutex_unlock(&ts->lock);
  		}
@@ -455,7 +482,7 @@
  		return;
  	}
  	if (nvt_mode == DATA_MODE_29 && ts) {
-@@ -4216,9 +4353,16 @@
+@@ -4216,9 +4360,16 @@
  }
  
  static int nvt_pen_charge_state_notifier_callback(struct notifier_block *self, unsigned long event, void *data) {
@@ -473,7 +500,7 @@
  	schedule_work(&ts->pen_charge_state_change_work);
  	return 0;
  }
-@@ -5217,6 +5361,7 @@
+@@ -5217,6 +5368,7 @@
  	ts->gesture_command_delayed = -1;
  	/* gesture mode setup end */
  	/* pen_connect_strategy setup */
@@ -481,7 +508,7 @@
  	ts->pen_bluetooth_connect = 0;
  	ts->pen_count = 0;
  	ts->pen_shield_flag = 0;
-@@ -5630,6 +5775,9 @@
+@@ -5630,6 +5782,9 @@
  	mutex_lock(&ts->lock);
  
  	/* gesture mode setup */
@@ -491,7 +518,7 @@
  	if (ts->gesture_command) {
  		nvt_enable_gesture_mode(true);
  	} else {
-@@ -5697,6 +5845,9 @@
+@@ -5697,6 +5852,9 @@
  	mutex_lock(&ts->lock);
  
  	/* SPI Pinctrl setup */

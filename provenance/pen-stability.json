@@ -1,12 +1,12 @@
 {
-  "revision": "pen-stability-v4-bounded-thp-model-readback",
+  "revision": "pen-stability-v5-bounded-touch-spi-qos",
   "base": "repair-r87",
   "previous_candidate": "pen-stability-v3-20261112",
   "patch": "patches/sheng-pen-stability-bounded-thp.patch",
   "files": {
     "k618/sheng-ports/touch/p81/nt36532/nt36xxx.c": {
       "before": "c7e782e6071148d4ff64df372ef7b8a512294762423afa49256e9213997c0a50",
-      "after": "a48b15a668bbe8dfb37a856fcb497cc8eb8b55d00e5b95944ecfb12c6afcda51"
+      "after": "644a00892775debec7a89d601e3b71d2f501beb0172f2daa66936b04182248fe"
     },
     "k618/sheng-ports/touch/p81/nt36532/nt36xxx_ext_proc.c": {
       "before": "0e8c501f22243472ca5596a2e6b2a6436baef237612410f99b54ef57949b6058",
@@ -41,5 +41,6 @@
     "clear M80p contact cache on pen release, manual state writes, suspend/resume and failed transfer",
     "never renew the contact deadline with repaired frames; only checksum-valid consecutive packets qualify"
   ],
-  "patch_sha256": "741b9e2aeadc07a0523aafde5d11df400d6a20417d26723c506f0bc4046a1e1e"
+  "patch_sha256": "96d2118cfe709a0172fec553f6debe6fd01852407e91ad9e4daeec7ca7a1b7a6",
+  "touch_qos_reference": "https://github.com/sticpaper/android_kernel_xiaomi_liuqin-6.6/commit/a8e583e61ff14aa7540a266f0070cd750445d9d6"
 }

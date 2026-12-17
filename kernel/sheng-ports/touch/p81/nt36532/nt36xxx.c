@@ -20,6 +20,7 @@
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/spinlock.h>
+#include <linux/pm_qos.h>
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
 #include <linux/input/mt.h>
@@ -3153,6 +3154,7 @@ return:
 *******************************************************/
 static irqreturn_t nvt_ts_work_func(int irq, void *data)
 {
+	struct pm_qos_request frame_qos = {};
 	int32_t ret = -1;
 	// uint8_t point_data[POINT_DATA_LEN + PEN_DATA_LEN + 1 + DUMMY_BYTES] = {0};
 	uint8_t *point_data;
@@ -3252,7 +3254,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		goto XFER_ERROR;
 	}
 	#endif
+	/* Keep CPU idle exit latency low only during the awake THP transfer.
+	 * Release before watchdog recovery, including on SPI errors.
+	 */
+	cpu_latency_qos_add_request(&frame_qos, 0);
 	ret = CTP_SPI_READ(ts->client, ts->data_buf, 256 + ts->frame_len + 1);
+	cpu_latency_qos_remove_request(&frame_qos);
 	if (ret < 0) {
 		printk("nvt-ts:     CTP_SPI_READ failed!(%d)\n", ret);
 		goto XFER_ERROR;
