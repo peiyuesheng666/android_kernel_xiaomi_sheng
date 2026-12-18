@@ -43,7 +43,7 @@ def load(name,path):
 save()
 try:
     release=(core/'include/config/kernel.release').read_text().strip()
-    assert release=='6.18.39-peiyuesheng-sheng-kernel',release
+    assert release=='6.18.39-android17-6-peiyuesheng-sheng-kernel',release
     collection_root=out/'modules'
     run([sys.executable,device/'tools/collect_sheng_kernel_modules.py','--source-root',root,
          '--core-build',core,'--reference-map',p/'profiles/module-sources.json',

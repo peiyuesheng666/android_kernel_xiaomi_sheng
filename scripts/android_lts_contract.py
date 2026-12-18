@@ -72,7 +72,12 @@ def validated_files():
     for name,item in ksu_restore['files'].items():
         if name in expected:
             assert expected[name]['after']==item['before'], name
-        expected[name]=item
+        # The KG5 compatibility patch was reverted. Pin the native file hashes.
+        expected[name]={'after':item['before']}
+    common=root/'k618/ws/common'
+    constants=(common/'build.config.constants').read_text().splitlines()
+    assert 'BRANCH="android17-6.18"' in constants and 'KMI_GENERATION=6' in constants
+    assert (common/'localversion-sheng-kmi').read_text()=='-android17-6\n', 'KMI generation mismatch'
     f2fs_receipt_path=project/'provenance/f2fs-encrypted-gc-data-queue.json'
     assert hashlib.sha256(f2fs_receipt_path.read_bytes()).hexdigest()=='9ff4e0a6925a4e85a491418e9ef6656dda90c98e7f510f7a17a9393d5ca90803'
     f2fs_receipt=json.loads(f2fs_receipt_path.read_text())

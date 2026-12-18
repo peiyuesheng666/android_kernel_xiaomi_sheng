@@ -1,9 +1,9 @@
 {
-  "kernel_release": "6.18.39-peiyuesheng-sheng-kernel",
+  "kernel_release": "6.18.39-android17-6-peiyuesheng-sheng-kernel",
   "upstream_commit": "44c4d19047cd3c9c51c6fa3930c35844b10b5f9a",
-  "variant": "android-lts-kmi32-sp-el0-ksu-compatible",
-  "source_manifest_sha256": "e7ec59928d68512e00f42dacac473c7238177dc990e978ec58a28da9e8302d1a",
-  "source_entries": 103862,
+  "variant": "android-lts-native-kmi6",
+  "source_manifest_sha256": "57f54446d35b83ace11a056f8c8c194bac5939720c94707d2ff5d739dd6f1499",
+  "source_entries": 103863,
   "original_build_image_sha256": "44931b59128a2ecacb5e513eba3bfbd868607f2a52e18bf13287c93b49893e31",
   "init_boot_includes_ksu_by_default": false,
   "historical_pre_native_validated_image_sha256": "79e82a8118e4edd571f6ce438104f5107b0de82180e68b44be4eb9b27372e745",
@@ -18,5 +18,5 @@
   "debug_bootlog_provenance": "provenance/bootlog-no-node.json",
   "latest_release_receipt": "validation/release-20261123.json",
   "validation_fields_note": "Earlier false/pending flags describe historical kernel qualification, not a new hardware failure. Current ROM acceptance is recorded in latest_release_receipt; kernel was retained, not retested.",
-  "ksu_kmi32_sp_el0_restoration_provenance": "provenance/restore-ksu-kmi32-sp-el0.json"
+  "historical_ksu_kmi32_sp_el0_restoration_provenance": "provenance/restore-ksu-kmi32-sp-el0.json"
 }
