@@ -72,12 +72,15 @@ def validated_files():
     for name,item in ksu_restore['files'].items():
         if name in expected:
             assert expected[name]['after']==item['before'], name
-        # The KG5 compatibility patch was reverted. Pin the native file hashes.
-        expected[name]={'after':item['before']}
+        expected[name]=item
+    # The 6.18.39 upstream branch defaults to KG6. This port restores KG5.
+    constants_file='k618/ws/common/bazel/constants.scl'
+    assert expected[constants_file]['after']=='2b1c5e7dcd96f2958075a938709703d4a018162783d7370a0a0bc58634a433f4'
+    expected[constants_file]={'after':'82e459ef5daab037838c2c7afb1f1b4034f76ba2f89f9c25ae6bd6bcba478265'}
     common=root/'k618/ws/common'
     constants=(common/'build.config.constants').read_text().splitlines()
-    assert 'BRANCH="android17-6.18"' in constants and 'KMI_GENERATION=6' in constants
-    assert (common/'localversion-sheng-kmi').read_text()=='-android17-6\n', 'KMI generation mismatch'
+    assert 'BRANCH="android17-6.18"' in constants and 'KMI_GENERATION=5' in constants
+    assert (common/'localversion-sheng-kmi').read_text()=='-android17-5\n', 'KMI generation mismatch'
     f2fs_receipt_path=project/'provenance/f2fs-encrypted-gc-data-queue.json'
     assert hashlib.sha256(f2fs_receipt_path.read_bytes()).hexdigest()=='9ff4e0a6925a4e85a491418e9ef6656dda90c98e7f510f7a17a9393d5ca90803'
     f2fs_receipt=json.loads(f2fs_receipt_path.read_text())
@@ -91,6 +94,10 @@ def validated_files():
     change=json.loads(budget.read_text())['files']['k618/ws/common/drivers/misc/sheng_bootlog.c']
     assert expected['k618/ws/common/drivers/misc/sheng_bootlog.c']['after']==change['before']
     expected['k618/ws/common/drivers/misc/sheng_bootlog.c']=change
+    # Preserve KG5 task offsets with the device's SysV IPC support enabled.
+    sched = 'k618/ws/common/include/linux/sched.h'
+    assert expected[sched]['after'] == '4cc63d8f3c20ab300d00e84b931a85b32d82186fe611263157282e56c73978a3'
+    expected[sched] = {'after': 'b5574fe716be43cb477d374c9a3f9b6bac4032d995a3fc6ab0e5a716a0a1d0f8'}
     for name,item in expected.items():
         path=root/name
         got=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
