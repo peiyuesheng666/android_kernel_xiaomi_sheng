@@ -17,6 +17,17 @@
 #ifndef _UAPI__ASM_SIGCONTEXT_H
 #define _UAPI__ASM_SIGCONTEXT_H
 
+#if !defined(__aarch64__)
+
+/*
+ * The generated arm64 UAPI tree is also exported to 32-bit vendor modules.
+ * Keep those consumers on the canonical Bionic ARM32 definition instead of
+ * exposing arm64-only register types such as __uint128_t.
+ */
+#include <asm-arm/asm/sigcontext.h>
+
+#else
+
 #ifndef __ASSEMBLY__
 
 #include <linux/types.h>
@@ -354,5 +365,7 @@ struct gcs_context {
 
 #define ZT_SIG_CONTEXT_SIZE(n) \
 	(sizeof(struct zt_context) + ZT_SIG_REGS_SIZE(n))
+
+#endif /* !__aarch64__ */
 
 #endif /* _UAPI__ASM_SIGCONTEXT_H */
