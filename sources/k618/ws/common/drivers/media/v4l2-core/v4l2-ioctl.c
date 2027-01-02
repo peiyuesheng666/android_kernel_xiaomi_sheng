@@ -1009,6 +1009,28 @@ static int check_fmt(struct file *file, enum v4l2_buf_type type)
 	return -EINVAL;
 }
 
+/*
+ * Qualcomm msm_video (VIDC) uses vendor-private colorspace, YCbCr encoding,
+ * and transfer function enums (see v4l2_vidc_extensions.h), including
+ * V4L2_XFER_FUNC_VIDC_HLG (209 / 0xd1) for 10-bit HLG HDR encoding/decoding.
+ * Keep those ranges intact during V4L2 ioctl sanitization so msm_video can
+ * receive them without breaking standard V4L2 validation.
+ */
+static inline bool v4l2_is_qti_vidc_colorspace(u32 colorspace)
+{
+	return colorspace >= 101 && colorspace <= 103;
+}
+
+static inline bool v4l2_is_qti_vidc_ycbcr_enc(u32 encoding)
+{
+	return encoding >= 241 && encoding <= 242;
+}
+
+static inline bool v4l2_is_qti_vidc_xfer_func(u32 xfer_func)
+{
+	return xfer_func >= 201 && xfer_func <= 209;
+}
+
 static void v4l_sanitize_colorspace(u32 pixelformat, u32 *colorspace,
 				    u32 *encoding, u32 *quantization,
 				    u32 *xfer_func)
@@ -1016,21 +1038,24 @@ static void v4l_sanitize_colorspace(u32 pixelformat, u32 *colorspace,
 	bool is_hsv = pixelformat == V4L2_PIX_FMT_HSV24 ||
 		      pixelformat == V4L2_PIX_FMT_HSV32;
 
-	if (!v4l2_is_colorspace_valid(*colorspace)) {
+	if (!v4l2_is_colorspace_valid(*colorspace) &&
+	    !v4l2_is_qti_vidc_colorspace(*colorspace)) {
 		*colorspace = V4L2_COLORSPACE_DEFAULT;
 		*encoding = V4L2_YCBCR_ENC_DEFAULT;
 		*quantization = V4L2_QUANTIZATION_DEFAULT;
 		*xfer_func = V4L2_XFER_FUNC_DEFAULT;
 	}
 
-	if ((!is_hsv && !v4l2_is_ycbcr_enc_valid(*encoding)) ||
+	if ((!is_hsv && !v4l2_is_ycbcr_enc_valid(*encoding) &&
+	     !v4l2_is_qti_vidc_ycbcr_enc(*encoding)) ||
 	    (is_hsv && !v4l2_is_hsv_enc_valid(*encoding)))
 		*encoding = V4L2_YCBCR_ENC_DEFAULT;
 
 	if (!v4l2_is_quant_valid(*quantization))
 		*quantization = V4L2_QUANTIZATION_DEFAULT;
 
-	if (!v4l2_is_xfer_func_valid(*xfer_func))
+	if (!v4l2_is_xfer_func_valid(*xfer_func) &&
+	    !v4l2_is_qti_vidc_xfer_func(*xfer_func))
 		*xfer_func = V4L2_XFER_FUNC_DEFAULT;
 }
 
